@@ -252,6 +252,34 @@ def _make_item(
     )
 
 
+@pytest.mark.parametrize(
+    ("ms", "color", "bold"),
+    [
+        (1000, srv._ANSI_DIM, None),
+        (1001, srv._ANSI_YELLOW, srv._ANSI_BOLD_YELLOW),
+        (1500, srv._ANSI_YELLOW, srv._ANSI_BOLD_YELLOW),
+        (1501, srv._ANSI_RED, srv._ANSI_BOLD_RED),
+    ],
+)
+def test_request_log_latency_colors(ms, color, bold):
+    metrics = srv.RequestMetrics(tokens=100, eval_ms=ms, wait_ms=600)
+    line = srv.format_request_log(
+        "12:00", 200, "k0", "127.0.0.1", "POST", "/v1/systemone",
+        total_ms=ms + 600, metrics=metrics, slow_ms=1000, use_color=True,
+    )
+    assert line.startswith(color)
+    if bold:
+        assert f"{bold}{ms}ms{srv._ANSI_RESET}{color}" in line
+
+
+def test_request_log_total_latency_respects_color_and_error_settings():
+    args = ("k0", "127.0.0.1", "GET", "/version", 1501, None, 1000)
+    plain = srv.format_request_log("12:00", 200, *args, use_color=False)
+    assert "\033[" not in plain
+    assert srv.format_request_log("12:00", 200, *args, use_color=True).startswith(srv._ANSI_RED)
+    assert srv.format_request_log("12:00", 500, *args, use_color=True).startswith(srv._ANSI_BOLD_RED)
+
+
 # --- Unit tests for FairQueue ---
 
 

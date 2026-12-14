@@ -89,7 +89,7 @@ def format_request_log(
     use_color: bool,
     error: str | None = None,
 ) -> str:
-    """Format one aligned request log line with ANSI highlighting for >slow_ms and errors."""
+    """Highlight slow requests in yellow, escalating to red above 1500 displayed ms."""
     is_error = status >= 400
     is_severe = status >= 500
 
@@ -110,7 +110,6 @@ def format_request_log(
         left = f"{route:<20}"
         right = f"  {error}" if error else ""
 
-    is_slow = (not is_error) and slow_ms > 0 and shown_ms > slow_ms
     ms_str = f"{shown_ms:>4d}ms"
     header_plain = f"{ts}  {status:>3d}  {tenant_id:<3}  {client_ip:<15}  {left}"
     plain = f"{header_plain}  {ms_str}{right}"
@@ -121,11 +120,12 @@ def format_request_log(
         return f"{_ANSI_BOLD_RED}{plain}{_ANSI_RESET}"
     if is_error:
         return f"{_ANSI_RED}{plain}{_ANSI_RESET}"
-    if is_slow:
-        return (
-            f"{_ANSI_YELLOW}{header_plain}  "
-            f"{_ANSI_BOLD_YELLOW}{ms_str}{_ANSI_RESET}{_ANSI_YELLOW}{right}{_ANSI_RESET}"
-        )
+    if 0 < slow_ms < shown_ms:
+        if shown_ms > 1500:
+            color, bold = _ANSI_RED, _ANSI_BOLD_RED
+        else:
+            color, bold = _ANSI_YELLOW, _ANSI_BOLD_YELLOW
+        return f"{color}{header_plain}  {bold}{ms_str}{_ANSI_RESET}{color}{right}{_ANSI_RESET}"
     return (
         f"{_ANSI_DIM}{ts}{_ANSI_RESET}  {_ANSI_GREEN}{status:>3d}{_ANSI_RESET}  "
         f"{tenant_id:<3}  {client_ip:<15}  {left}  {ms_str}{right}"
