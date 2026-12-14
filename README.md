@@ -27,6 +27,23 @@ This project replaces only the forward pass with a thin `ctypes` shim over `llam
 
 At default `ctx=16384` (`batch=1`), `c=1` baseline sweep measures `2137 MiB` idle/peak VRAM (`627 tok` in `0.18s`, `1416 tok` in `0.41s`, `3501 tok` in `1.04s`, `7516 tok` in `2.58s`, and `11760 tok` in `4.64s`).
 
+### P4 tuning check (single request, `ctx=16384`, `batch=1`)
+
+Median **eval time in ms**, excluding queue and HTTP overhead. An isolated container used `tools/bench.py`'s `build_request` with targets 512, 3500, and 7000; columns show actual token counts. After warm-up, each candidate ran twice per length in alternating order, with five samples for the default across two runs.
+
+| ubatch / Flash Attention | 701 tok | 3828 tok | 7516 tok |
+| --- | ---: | ---: | ---: |
+| 512 / auto | 188.9 | 1092.1 | 2439.4 |
+| 1024 / auto | 186.4 | 1072.2 | 2406.5 |
+| 2048 / auto | 185.7 | 1109.5 | 2432.4 |
+| 4096 / auto | 187.5 | 1136.1 | 2508.0 |
+| 1024 / off | 189.0 | 1080.0 | 2444.5 |
+| 1024 / on | 187.5 | 1072.3 | 2400.8 |
+
+Keep `1024 / auto`: no candidate consistently improved on it. Auto already enabled Flash Attention on supported paths. This is a small hardware-specific sweep, not a throughput ceiling.
+
+At 3800 fixed tokens, suppressing all 20 output positions saved about 9 ms out of 1064 ms. This diagnostic returns **no answers**; it does not measure a working classifier-only projection. At 8100 tokens, `llama_batch_init` plus `llama_batch_free` took a median 0.31 ms over 200 samples.
+
 ### Accuracy vs Transformers FP32 (`Q8_0_out_f32`, 14 EN/ZH cases, 202–6666 tokens)
 
 - **Choice Top-1 Agreement**: `14 / 14 (100.00%)` (0 flips across `choice` and `noul >= 0.5`)
@@ -120,6 +137,16 @@ To keep shared endpoints responsive under bursts instead of accumulating unbound
 
 - **Disconnect cancellation**: if a client closes the connection while queued, the pending item is evicted immediately (returning `499` in access logs) instead of burning GPU cycles on a dead request.
 - **Timing & batch headers**: successful `/v1/systemone` responses include `Server-Timing: queue;dur=..., eval;dur=...`, `X-Decide-Queue-Ms`, `X-Decide-Eval-Ms`, `X-Decide-Batch-Size`, and `X-Decide-Batch-Id` so benchmarks and proxies can separate queue wait from GPU eval time and observe actual batch execution (falling back to `X-Decide-Batch-Size: 1` with distinct IDs if multi-sequence eval falls back to serial).
+
+### Request logs
+
+```text
+12-14 17:03:09  200  k0   127.0.0.1        3904 tok (20q)  1095ms  3566 tok/s  queue 993ms  total 2098ms
+```
+
+The main latency is inference time. `queue` measures time waiting for the worker. `total` is measured from middleware entry until the response is ready, including parsing and rendering, not just the sum of the other two fields. Requests without inference metrics show only the server total.
+
+With color enabled, each displayed latency is evaluated independently: yellow above `DECIDE_LOG_SLOW_MS` (default 1000 ms), escalating to red above 1500 ms. Set the threshold to `0` to disable slow highlighting or `DECIDE_LOG_COLOR=never` for plain text. HTTP errors retain their error colors.
 
 ## Benchmarking & Accuracy Tools
 

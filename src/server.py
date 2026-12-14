@@ -76,6 +76,14 @@ def setup_request_logger() -> logging.Logger:
     return req_log
 
 
+def _latency_colors(ms: int, slow_ms: int) -> tuple[str, str]:
+    if slow_ms <= 0 or ms <= slow_ms:
+        return "", ""
+    if ms > 1500:
+        return _ANSI_RED, _ANSI_BOLD_RED
+    return _ANSI_YELLOW, _ANSI_BOLD_YELLOW
+
+
 def format_request_log(
     ts: str,
     status: int,
@@ -89,21 +97,21 @@ def format_request_log(
     use_color: bool,
     error: str | None = None,
 ) -> str:
-    """Highlight slow requests in yellow, escalating to red above 1500 displayed ms."""
-    is_error = status >= 400
-    is_severe = status >= 500
+    """Color the main latency, queue wait, and measured server total independently."""
+    def timing(ms: float) -> str:
+        shown = round(ms)
+        _, bold = _latency_colors(shown, slow_ms)
+        if use_color and status < 400 and bold:
+            return f"{bold}{shown}ms{_ANSI_RESET}"
+        return f"{shown}ms"
 
+    timings = ""
     if metrics is not None:
         shown_ms = int(round(metrics.eval_ms))
-        extra: list[str] = []
-        if metrics.batch_size > 1:
-            extra.append(f"b={metrics.batch_size}")
-        shown_wait = int(round(metrics.wait_ms))
-        if shown_wait > 0:
-            extra.append(f"queue {shown_wait}ms")
-        suffix = ("  " + "  ".join(extra)) if extra else ""
+        batch = f"  b={metrics.batch_size}" if metrics.batch_size > 1 else ""
         left = f"{metrics.tokens:>4d} tok ({metrics.questions:>2d}q)"
-        right = f"  {metrics.tok_s:>4.0f} tok/s{suffix}"
+        right = f"  {metrics.tok_s:>4.0f} tok/s{batch}"
+        timings = f"  queue {timing(metrics.wait_ms)}  total {timing(total_ms)}"
     else:
         shown_ms = int(round(total_ms))
         route = f"{method} {path}"
@@ -112,23 +120,19 @@ def format_request_log(
 
     ms_str = f"{shown_ms:>4d}ms"
     header_plain = f"{ts}  {status:>3d}  {tenant_id:<3}  {client_ip:<15}  {left}"
-    plain = f"{header_plain}  {ms_str}{right}"
+    if not use_color or status >= 400:
+        plain = f"{header_plain}  {ms_str}{right}{timings}"
+        if not use_color:
+            return plain
+        error_color = _ANSI_BOLD_RED if status >= 500 else _ANSI_RED
+        return f"{error_color}{plain}{_ANSI_RESET}"
 
-    if not use_color:
-        return plain
-    if is_severe:
-        return f"{_ANSI_BOLD_RED}{plain}{_ANSI_RESET}"
-    if is_error:
-        return f"{_ANSI_RED}{plain}{_ANSI_RESET}"
-    if 0 < slow_ms < shown_ms:
-        if shown_ms > 1500:
-            color, bold = _ANSI_RED, _ANSI_BOLD_RED
-        else:
-            color, bold = _ANSI_YELLOW, _ANSI_BOLD_YELLOW
-        return f"{color}{header_plain}  {bold}{ms_str}{_ANSI_RESET}{color}{right}{_ANSI_RESET}"
+    color, bold = _latency_colors(shown_ms, slow_ms)
+    if color:
+        return f"{color}{header_plain}  {bold}{ms_str}{_ANSI_RESET}{color}{right}{_ANSI_RESET}{timings}"
     return (
         f"{_ANSI_DIM}{ts}{_ANSI_RESET}  {_ANSI_GREEN}{status:>3d}{_ANSI_RESET}  "
-        f"{tenant_id:<3}  {client_ip:<15}  {left}  {ms_str}{right}"
+        f"{tenant_id:<3}  {client_ip:<15}  {left}  {ms_str}{right}{timings}"
     )
 
 

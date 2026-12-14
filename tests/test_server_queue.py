@@ -272,10 +272,39 @@ def test_request_log_latency_colors(ms, color, bold):
         assert f"{bold}{ms}ms{srv._ANSI_RESET}{color}" in line
 
 
+def test_request_log_colors_each_stage_and_uses_measured_total():
+    metrics = srv.RequestMetrics(tokens=400, eval_ms=340, wait_ms=1100, batch_size=2)
+    args = ("12:00", 200, "k0", "127.0.0.1", "POST", "/v1/systemone", 1501, metrics)
+    plain = srv.format_request_log(*args, slow_ms=1000, use_color=False)
+    assert "\033[" not in plain
+    assert plain.endswith("tok/s  b=2  queue 1100ms  total 1501ms")
+
+    line = srv.format_request_log(*args, slow_ms=1000, use_color=True)
+    assert line.startswith(srv._ANSI_DIM)
+    assert line.endswith(
+        f"queue {srv._ANSI_BOLD_YELLOW}1100ms{srv._ANSI_RESET}  "
+        f"total {srv._ANSI_BOLD_RED}1501ms{srv._ANSI_RESET}"
+    )
+    disabled = srv.format_request_log(*args, slow_ms=0, use_color=True)
+    assert disabled.endswith("queue 1100ms  total 1501ms")
+
+
+def test_request_log_slow_eval_does_not_color_fast_queue():
+    metrics = srv.RequestMetrics(eval_ms=1501, wait_ms=0)
+    line = srv.format_request_log(
+        "12:00", 200, "k0", "127.0.0.1", "POST", "/v1/systemone",
+        total_ms=1503, metrics=metrics, slow_ms=1000, use_color=True,
+    )
+    assert line.endswith(
+        f"tok/s{srv._ANSI_RESET}  queue 0ms  total {srv._ANSI_BOLD_RED}1503ms{srv._ANSI_RESET}"
+    )
+
+
 def test_request_log_total_latency_respects_color_and_error_settings():
     args = ("k0", "127.0.0.1", "GET", "/version", 1501, None, 1000)
     plain = srv.format_request_log("12:00", 200, *args, use_color=False)
     assert "\033[" not in plain
+    assert plain.count("1501ms") == 1 and "total" not in plain
     assert srv.format_request_log("12:00", 200, *args, use_color=True).startswith(srv._ANSI_RED)
     assert srv.format_request_log("12:00", 500, *args, use_color=True).startswith(srv._ANSI_BOLD_RED)
 
